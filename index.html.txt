@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>戰神爆裂輪盤 - 遊戲原型</title>
+    <style>
+        body {
+            background-color: #1a1a1a;
+            color: #fff;
+            font-family: 'Microsoft JhengHei', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+        #game-container {
+            text-align: center;
+            position: relative;
+        }
+        canvas {
+            border: 4px solid #d4af37;
+            border-radius: 50%;
+            box-shadow: 0 0 30px rgba(212, 175, 55, 0.3);
+            background: #000;
+        }
+        #ui-panel {
+            margin-top: 20px;
+        }
+        button {
+            background: linear-gradient(135deg, #a62c2c, #591313);
+            color: #fff;
+            border: 2px solid #d4af37;
+            padding: 12px 30px;
+            font-size: 18px;
+            font-weight: bold;
+            cursor: pointer;
+            border-radius: 5px;
+            transition: 0.2s;
+            text-shadow: 1px 1px 2px #000;
+        }
+        button:hover {
+            transform: scale(1.05);
+            box-shadow: 0 0 15px #ff4500;
+        }
+        button:disabled {
+            background: #444;
+            border-color: #666;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
+        #status-display {
+            font-size: 24px;
+            margin-top: 15px;
+            height: 35px;
+            color: #d4af37;
+            font-weight: bold;
+        }
+        #multiplier-announcement {
+            position: absolute;
+            top: 40%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 48px;
+            color: #ffcc00;
+            font-weight: bold;
+            text-shadow: 0 0 20px #ff4500, 2px 2px 2px #000;
+            pointer-events: none;
+            display: none;
+            animation: pulse 0.5s infinite alternate;
+        }
+        @keyframes pulse {
+            from { transform: translate(-50%, -50%) scale(1); }
+            to { transform: translate(-50%, -50%) scale(1.1); }
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <h2 style="color: #ff4500; text-shadow: 0 0 10px rgba(255,69,0,0.5);">⚡ SETH ROULETTE 戰神爆裂輪盤 ⚡</h2>
+    <canvas id="rouletteCanvas" width="500" height="500"></canvas>
+    <div id="multiplier-announcement">⚡ 戰神降臨 ⚡</div>
+    
+    <div id="ui-panel">
+        <button id="spinBtn" onclick="startSpin()">啟動輪盤（戰神發威）</button>
+        <div id="status-display">請點擊按鈕開始下注...</div>
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById('rouletteCanvas');
+const ctx = canvas.getContext('2d');
+const statusDisplay = document.getElementById('status-display');
+const spinBtn = document.getElementById('spinBtn');
+const multiplierAnnounce = document.getElementById('multiplier-announcement');
+
+// 歐式輪盤標準號碼順序與顏色
+const rouletteNumbers = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26];
+const totalNumbers = rouletteNumbers.length;
+const anglePerSegment = (Math.PI * 2) / totalNumbers;
+
+// 遊戲狀態變數
+const wheel = { angle: 0, speed: 0.1, friction: 0.995 };
+const ball = { angle: 0, speed: -0.15, radius: 180, friction: 0.992, isActive: false };
+let isSpinning = false;
+let luckyMultipliers = {}; // 儲存被戰神閃電擊中的號碼與倍數
+
+// 繪製輪盤介面
+function drawWheel() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(wheel.angle);
+
+    // 1. 畫輪盤各個號碼扇形
+    for (let i = 0; i < totalNumbers; i++) {
+        const num = rouletteNumbers[i];
+        const startAngle = i * anglePerSegment;
+        const endAngle = startAngle + anglePerSegment;
+
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, 230, startAngle, endAngle);
+        ctx.closePath();
+
+        // 判斷顏色 (0是綠色，其餘紅黑相間)
+        if (num === 0) ctx.fillStyle = '#008000';
+        else if ([1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36].includes(num)) ctx.fillStyle = '#b30000';
+        else ctx.fillStyle = '#1a1a1a';
+        ctx.fill();
+
+        // 如果該號碼被戰神閃電擊中，加上賽特黃金外框與特效
+        if (luckyMultipliers[num]) {
+            ctx.fillStyle = 'rgba(255, 204, 0, 0.4)';
+            ctx.fill();
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = '#ffcc00';
+            ctx.stroke();
+        } else {
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+            ctx.stroke();
+        }
+
+        // 2. 寫上數字
+        ctx.save();
+        ctx.rotate(startAngle + anglePerSegment / 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 14px Arial';
+        ctx.textAlign = 'right';
+        
+        // 若中乘倍，數字變黃色
+        if (luckyMultipliers[num]) {
+            ctx.fillStyle = '#ffcc00';
+            ctx.font = 'bold 16px Arial';
+            ctx.fillText(`${num} (x${luckyMultipliers[num]})`, 210, 5);
+        } else {
+            ctx.fillText(num.toString(), 215, 5);
+        }
+        ctx.restore();
+    }
+
+    // 內圈裝飾
+    ctx.beginPath();
+    ctx.arc(0, 0, 160, 0, Math.PI * 2);
+    ctx.fillStyle = '#0d0d0d';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#d4af37';
+    ctx.stroke();
+
+    ctx.restore();
+
+    // 3. 繪製滾球 (Ball) - 獨立於輪盤旋轉
+    if (ball.isActive) {
+        const ballX = cx + Math.cos(ball.angle) * ball.radius;
+        const ballY = cy + Math.sin(ball.angle) * ball.radius;
+        
+        // 滾球外觀
+        ctx.beginPath();
+        ctx.arc(ballX, ballY, 10, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = '#ffffff';
+        // 光暈重設
+        ctx.shadowBlur = 0;
+    }
+}
+
+// 模擬戰神隨機劈下閃電倍數 (致敬賽特核心機制)
+function triggerZuesLightning() {
+    luckyMultipliers = {};
+    // 隨機抽取 1~3 個號碼
+    const count = Math.floor(Math.random() * 3) + 1;
+    const availableMultipliers = [50, 100, 150, 200, 300, 500];
+
+    for(let i=0; i<count; i++) {
+        const randomNum = rouletteNumbers[Math.floor(Math.random() * totalNumbers)];
+        const randomMult = availableMultipliers[Math.floor(Math.random() * availableMultipliers.length)];
+        luckyMultipliers[randomNum] = randomMult;
+    }
+
+    // 顯示閃電特效 UI
+    multiplierAnnounce.style.display = 'block';
+    statusDisplay.innerHTML = `⚡ 戰神賽特發威！賦予倍數中... ⚡`;
+    
+    setTimeout(() => {
+        multiplierAnnounce.style.display = 'none';
+    }, 1500);
+}
+
+// 開始旋轉
+function startSpin() {
+    if (isSpinning) return;
+
+    isSpinning = true;
+    spinBtn.disabled = true;
+    luckyMultipliers = {};
+    statusDisplay.innerHTML = "輪盤開始轉動，請起手無回...";
+
+    // 給予輪盤與球隨機的初始極高速度 (反方向旋轉增加刺激感)
+    wheel.speed = Math.random() * 0.15 + 0.2;
+    ball.speed = -(Math.random() * 0.2 + 0.25);
+    ball.radius = 190; // 球一開始在外圈
+    ball.isActive = true;
+
+    // 旋轉 2 秒後，戰神降臨劈下閃電
+    setTimeout(() => {
+        triggerZuesLightning();
+    }, 2000);
+
+    updatePhysics();
+}
+
+// 物理與動畫循環更新
+function updatePhysics() {
+    // 1. 輪盤減速
+    wheel.angle += wheel.speed;
+    wheel.speed *= wheel.friction;
+
+    // 2. 滾球減速與向內軌道掉落模擬
+    if (ball.isActive) {
+        ball.angle += ball.speed;
+        ball.speed *= ball.friction;
+
+        // 當球速慢下來，半徑往內縮，模擬掉入號碼槽
+        if (Math.abs(ball.speed) < 0.08 && ball.radius > 165) {
+            ball.radius -= 0.8;
+        }
+
+        // 判定完全停止
+        if (Math.abs(ball.speed) < 0.005) {
+            ball.isActive = false;
+            determineWinner();
+            return; // 停止動畫循環
+        }
+    }
+
+    drawWheel();
+    requestAnimationFrame(updatePhysics);
+}
+
+// 計算最終中獎號碼
+function determineWinner() {
+    isSpinning = false;
+    spinBtn.disabled = false;
+
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+
+    // 計算球相對於輪盤的相對角度
+    let relativeAngle = (ball.angle - wheel.angle) % (Math.PI * 2);
+    if (relativeAngle < 0) relativeAngle += Math.PI * 2;
+
+    // 算出停在第幾個扇形
+    const winningIndex = Math.floor(relativeAngle / anglePerSegment);
+    // 由於 Canvas 座標系與弧度對齊問題，進行標準指針修正
+    const correctedIndex = (totalNumbers - winningIndex) % totalNumbers;
+    const winningNumber = rouletteNumbers[correctedIndex];
+
+    // 結算畫面
+    if (luckyMultipliers[winningNumber]) {
+        statusDisplay.innerHTML = `🎉 💥 💥 爆裂大獎！開出號碼: <span style="color:#ffcc00; font-size:30px;">${winningNumber}</span>，榮獲 <span style="color:#ffcc00; font-size:30px;">${luckyMultipliers[winningNumber]} 倍</span> 獎金！💥 🎉`;
+    } else {
+        statusDisplay.innerHTML = `開出號碼: <span style="color:#fff; font-size:26px;">${winningNumber}</span> (本次未中戰神倍數，下局再接再厲！)`;
+    }
+    
+    // 修正最終靜止畫面
+    drawWheel();
+}
+
+// 初始繪製
+drawWheel();
+</script>
+
+</body>
+</html>
